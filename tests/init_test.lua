@@ -82,6 +82,33 @@ test("opens a tab named after the host", function()
   eq(fake.opened[1].window_label, "web")
 end)
 
+local SELECT = { session_id = "session:1", window_id = "window:1" }
+
+test("switches to the new tab, asking again until the app shows it", function()
+  for misses = 0, 3 do
+    local fake = setup({ config = CONFIG }, "web")
+    fake.misses = misses
+    eq({ run(fake) }, { true })
+    eq(#fake.asked, misses + 1)
+    eq(fake.asked[1], { client_id = "client:1", action = "session.select", args = SELECT, timeout_ms = 1000 })
+    eq(fake.queued, {})
+  end
+end)
+
+test("queues the switch when the app refuses to be asked or never answers", function()
+  local fake = setup({ config = CONFIG }, "web")
+  fake.refuses = true
+  eq({ run(fake) }, { true })
+  eq(fake.queued, { { name = "session.select", args = SELECT } })
+  eq(fake.slept, 0.3)
+
+  fake = setup({ config = CONFIG }, "web")
+  fake.misses = 100
+  eq({ run(fake) }, { true })
+  eq(#fake.asked, 10)
+  eq(#fake.queued, 1)
+end)
+
 -- Runs the command a tab was opened with, with a stand-in for ssh that prints its
 -- arguments one per line and exits with `status`, or with no ssh at all if that is nil.
 -- Returns the output and the exit status.
@@ -114,7 +141,7 @@ end)
 
 test("leaves the config to ssh unless one is set", function()
   local fake = setup()
-  require("rex-ssh-picker.tabs").open("web", nil)
+  require("rex-ssh-picker.tabs").open({}, "web", nil)
   eq((run_command(fake.opened[1].layout.block.options, 0)), "--\nweb\n")
 end)
 

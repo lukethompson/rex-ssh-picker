@@ -67,7 +67,7 @@ function M.setup(opts)
       if ctx.server then error("the SSH picker only works in a session on this machine", 0) end
       local host = pick(config or fs.home .. "/.ssh/config")
       if host == nil then return end
-      tabs.open(host, config)
+      tabs.open(ctx, host, config)
     end,
   })
   if opts.key then rex.bind(opts.key, "ssh_picker") end

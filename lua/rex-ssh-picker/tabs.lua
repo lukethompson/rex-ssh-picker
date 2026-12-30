@@ -14,9 +14,41 @@ local RUN_SSH = [[command -v ssh >/dev/null || { echo "ssh: command not found" >
 -- The highest value it takes, 49 days, stands for "whenever it fails".
 local ANY_TIME = 4294967295
 
--- `config` is the file to pass to ssh, or nil for ssh's own default. Returns the new
--- window's ID.
-function M.open(host, config)
+local TERMINAL = "com.superlogical.terminal"
+
+-- An app asks for a size when it first draws a terminal.
+local function is_drawn(block_id, client_id)
+  local size = rex.block.call(TERMINAL, "size", { block_id = block_id })
+  for _, request in ipairs(size and size.desired or {}) do
+    if request.client_id == client_id then return true end
+  end
+  return false
+end
+
+-- The app learns about a new tab a moment after the server makes it. Asked too early,
+-- it stays where it is and still reports success, so ask until the tab is on screen.
+local function show_new(ctx, window_id, block_id)
+  local target = { session_id = ctx.session_id, window_id = window_id }
+  for _ = 1, 10 do
+    local answer = rex.call("client.perform", {
+      client_id = ctx.client_id,
+      action = "session.select",
+      args = target,
+      timeout_ms = 1000,
+    })
+    -- The app refuses when Remote Control is off in its settings.
+    if answer == nil then break end
+    rex.exec({ "sleep", "0.05" })
+    if is_drawn(block_id, ctx.client_id) then return end
+  end
+  -- An app always accepts this from its own action, but only once the action is over,
+  -- when it is too late to check. Give the app time to learn about the tab.
+  rex.exec({ "sleep", "0.3" })
+  rex.client.queue("session.select", target)
+end
+
+-- `config` is the file to pass to ssh, or nil for ssh's own default.
+function M.open(ctx, host, config)
   -- The shell gets the name as an argument, never as code to read. The -- stops ssh
   -- reading it as an option.
   local command = { "/bin/sh", "-c", RUN_SSH, "rex-ssh-picker" }
@@ -30,7 +62,7 @@ function M.open(host, config)
   local window, err = rex.session.new_window({
     window_label = host,
     layout = rex.layout.block({
-      flavor = "com.superlogical.terminal.shell",
+      flavor = TERMINAL .. ".shell",
       options = {
         command = command,
         -- Read ~/.zshrc and the like first, so that ssh finds what it would find
@@ -41,7 +73,7 @@ function M.open(host, config)
     }),
   })
   if window == nil then error(err, 0) end
-  return window.window_id
+  show_new(ctx, window.window_id, window.block_ids[1])
 end
 
 return M
