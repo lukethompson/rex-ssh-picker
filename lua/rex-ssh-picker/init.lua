@@ -28,8 +28,14 @@ function fs.glob(pattern)
   return paths
 end
 
--- Asks for a host. Returns nil when the person closes the picker.
-local function pick(path)
+-- Returns the ID picked, or nil when the person closes the picker.
+local function ask(question)
+  local id, why, detail = rex.ui.pick(question)
+  if id == nil and why ~= "cancelled" then error("nothing picked: " .. (detail or why), 0) end
+  return id
+end
+
+local function pick_host(path)
   local hosts, err = ssh_config.hosts(path, fs)
   if hosts == nil then error("can't read the SSH config: " .. err, 0) end
   if #hosts == 0 then error("no hosts to list in " .. path, 0) end
@@ -42,9 +48,17 @@ local function pick(path)
       icon = "server",
     }
   end
-  local name, why, detail = rex.ui.pick({ title = "SSH to", placeholder = "Filter hosts", items = items })
-  if name == nil and why ~= "cancelled" then error("no host picked: " .. (detail or why), 0) end
-  return name
+  return ask({ title = "SSH to", placeholder = "Filter hosts", items = items })
+end
+
+local function pick_tab(host)
+  return ask({
+    title = host .. " is already connected",
+    items = {
+      { id = "open", title = "Go to the open tab", icon = "terminal" },
+      { id = "new", title = "Open another tab", icon = "plus" },
+    },
+  })
 end
 
 -- Options:
@@ -65,8 +79,18 @@ function M.setup(opts)
       -- The config and its host names belong to this machine, but the tab would
       -- open on the machine that owns the session.
       if ctx.server then error("the SSH picker only works in a session on this machine", 0) end
-      local host = pick(config or fs.home .. "/.ssh/config")
+      local host = pick_host(config or fs.home .. "/.ssh/config")
       if host == nil then return end
+
+      if tabs.find(host, config) then
+        local choice = pick_tab(host)
+        if choice == nil then return end
+        if choice == "open" then
+          -- Look again, because ssh may have ended while the question was open.
+          local window_id, block_id = tabs.find(host, config)
+          if window_id then return tabs.show(ctx, window_id, block_id) end
+        end
+      end
       tabs.open(ctx, host, config)
     end,
   })

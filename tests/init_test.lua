@@ -66,7 +66,7 @@ end)
 test("a picker that can't be shown is an error", function()
   local fake = setup({ config = CONFIG })
   fake.rex.ui.pick = function() return nil, "busy" end
-  eq({ run(fake) }, { false, "no host picked: busy" })
+  eq({ run(fake) }, { false, "nothing picked: busy" })
 end)
 
 test("refuses a session on another machine", function()
@@ -107,6 +107,64 @@ test("queues the switch when the app refuses to be asked or never answers", func
   eq({ run(fake) }, { true })
   eq(#fake.asked, 10)
   eq(#fake.queued, 1)
+end)
+
+local OURS = "/bin/sh -c SCRIPT rex-ssh-picker -F " .. CONFIG .. " -- "
+
+local function setup_with_tabs(tabs)
+  local fake = setup({ config = CONFIG }, "web")
+  fake.tabs = tabs
+  return fake
+end
+
+test("finds a tab that is already connected to the host, whatever its label", function()
+  local fake = setup_with_tabs({
+    { label = "db", args = OURS .. "db" },
+    { label = "renamed", args = OURS .. "web" },
+  })
+  fake.second = "open"
+  eq({ run(fake) }, { true })
+  eq(fake.opened, {})
+  eq(fake.focused, { "block:102" })
+  eq(fake.queued, { { name = "session.select", args = { session_id = "session:1", window_id = "window:102" } } })
+end)
+
+test("doesn't mistake another tab for the host's", function()
+  local fake = setup_with_tabs({
+    { label = "web", args = "-zsh" },
+    { label = "web", args = "ssh web" },
+    { label = "web", args = OURS .. "db-web" },
+    { label = "web", args = "/bin/sh -c SCRIPT rex-ssh-picker -F other -- web" },
+  })
+  eq({ run(fake) }, { true })
+  eq(#fake.picks, 1)
+  eq(#fake.opened, 1)
+end)
+
+test("doesn't reuse a tab whose ssh has ended", function()
+  local fake = setup_with_tabs({ { label = "web", args = OURS .. "web", exited = true } })
+  eq({ run(fake) }, { true })
+  eq(#fake.opened, 1)
+end)
+
+test("does what is picked for a connected host", function()
+  -- What is picked, then how many tabs are opened and shown.
+  for _, case in ipairs({ { "open", 0, 1 }, { "new", 1, 0 }, { nil, 0, 0 } }) do
+    local fake = setup_with_tabs({ { label = "web", args = OURS .. "web" } })
+    fake.second = case[1]
+    eq({ run(fake) }, { true })
+    eq(#fake.picks, 2)
+    eq(fake.picks[2].title, "web is already connected")
+    eq({ #fake.opened, #fake.focused }, { case[2], case[3] })
+  end
+end)
+
+test("opens a tab if ssh ends while the question is open", function()
+  local fake = setup_with_tabs({ { label = "web", args = OURS .. "web" } })
+  fake.second = "open"
+  fake.on_pick = function(count) fake.tabs[1].exited = count == 2 end
+  eq({ run(fake) }, { true })
+  eq({ #fake.opened, #fake.focused }, { 1, 0 })
 end)
 
 -- Runs the command a tab was opened with, with a stand-in for ssh that prints its
