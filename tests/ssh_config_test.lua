@@ -151,3 +151,92 @@ test("rejects hostile names", function()
     eq(list("Host " .. name .. "\n  HostName 192.0.2.1\n"), {})
   end
 end)
+
+-- Lists the hosts of /home/me/.ssh/config, given each file's text by path. Globs
+-- are answered from `globs`.
+local function list_files(files, globs)
+  local reads = 0
+  local hosts = assert(ssh_config.hosts("/home/me/.ssh/config", {
+    home = "/home/me",
+    read = function(path)
+      reads = reads + 1
+      if files[path] == nil then return nil, "no such file" end
+      return files[path]
+    end,
+    glob = function(pattern) return (globs or {})[pattern] or {} end,
+  }))
+  local lines = {}
+  for i, host in ipairs(hosts) do
+    lines[i] = host.name .. " " .. (host.user and host.user .. "@" or "") .. host.hostname
+  end
+  return lines, reads
+end
+
+local function host(name, address)
+  return "Host " .. name .. "\n  HostName " .. address .. "\n"
+end
+
+test("follows Include with relative, home and absolute paths on one line", function()
+  eq(list_files({
+    ["/home/me/.ssh/config"] = 'include work "~/my hosts" /etc/hosts.conf\n' .. host("web", "192.0.2.1"),
+    ["/home/me/.ssh/work"] = host("a", "192.0.2.2"),
+    ["/home/me/my hosts"] = host("b", "192.0.2.3"),
+    ["/etc/hosts.conf"] = host("c", "192.0.2.4"),
+  }), { "a 192.0.2.2", "b 192.0.2.3", "c 192.0.2.4", "web 192.0.2.1" })
+end)
+
+test("follows Include globs in the order they are given", function()
+  eq(list_files({
+    ["/home/me/.ssh/config"] = "Include conf.d/*\n",
+    ["/home/me/.ssh/conf.d/1"] = host("a", "192.0.2.1"),
+    ["/home/me/.ssh/conf.d/2"] = host("b", "192.0.2.2"),
+  }, {
+    ["/home/me/.ssh/conf.d/*"] = { "/home/me/.ssh/conf.d/1", "/home/me/.ssh/conf.d/2" },
+  }), { "a 192.0.2.1", "b 192.0.2.2" })
+end)
+
+test("follows nested Includes, always relative to ~/.ssh", function()
+  eq(list_files({
+    ["/home/me/.ssh/config"] = "Include sub/one\n",
+    ["/home/me/.ssh/sub/one"] = "Include two\n",
+    ["/home/me/.ssh/two"] = host("deep", "192.0.2.1"),
+  }), { "deep 192.0.2.1" })
+end)
+
+test("ignores an Include that names no file", function()
+  eq(list_files({
+    ["/home/me/.ssh/config"] = "Include missing none/*\n" .. host("web", "192.0.2.1"),
+  }), { "web 192.0.2.1" })
+end)
+
+test("stops at Include loops", function()
+  eq(list_files({
+    ["/home/me/.ssh/config"] = "Include config other\n" .. host("web", "192.0.2.1"),
+    ["/home/me/.ssh/other"] = "Include config other\n" .. host("db", "192.0.2.2"),
+  }), { "db 192.0.2.2", "web 192.0.2.1" })
+end)
+
+test("stops when many files include each other", function()
+  local files, all = {}, {}
+  for i = 1, 30 do all[i] = "/home/me/.ssh/d/" .. i end
+  for _, path in ipairs(all) do files[path] = "Include d/*\n" end
+  files["/home/me/.ssh/config"] = "Include d/*\n"
+  local lines, reads = list_files(files, { ["/home/me/.ssh/d/*"] = all })
+  eq(lines, {})
+  eq(reads <= 1001, true)
+end)
+
+test("an Include in a Host block applies only to that host", function()
+  eq(list_files({
+    ["/home/me/.ssh/config"] = "Host web db\n  Include shared\n  HostName 192.0.2.1\n",
+    ["/home/me/.ssh/shared"] = "User deploy\n" .. host("other", "192.0.2.2") .. host("db", "192.0.2.3"),
+  }), { "web deploy@192.0.2.1", "db deploy@192.0.2.3" })
+end)
+
+test("skips an Include in a Match block, but not after Match all", function()
+  local files = { ["/home/me/.ssh/more"] = host("web", "192.0.2.1") }
+  files["/home/me/.ssh/config"] = "Match user nobody\n  Include more\n"
+  eq(list_files(files), {})
+  files["/home/me/.ssh/config"] = "Match user nobody\nMatch all\n  Include more\n"
+  eq(list_files(files), { "web 192.0.2.1" })
+end)

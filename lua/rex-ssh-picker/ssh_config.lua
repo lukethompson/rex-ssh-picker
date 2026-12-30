@@ -62,53 +62,96 @@ local function is_listable(name)
   return name:find("^[%w._-]+$") ~= nil and name:find("%a") ~= nil and name:sub(1, 1) ~= "-"
 end
 
--- Collects the Host names and the settings of a config, in order. Each has the
--- patterns it is limited to, or nil when it applies to every host.
-local function parse(text)
-  local names, settings, patterns = {}, {}, nil
+-- A scope is what a line is limited to: the patterns of its Host line and, in an
+-- included file, the scope of the Include. No scope means every host.
+local function applies(scope, name)
+  while scope do
+    if not covers(scope.patterns, name) then return false end
+    scope = scope.parent
+  end
+  return true
+end
+
+-- Real configs use a handful of files. The limit stops files that include each
+-- other in many combinations.
+local MAX_FILES = 1000
+
+-- As in OpenSSH, a relative Include path starts in ~/.ssh, not in the folder of the
+-- file it is written in.
+local function included(path, fs)
+  if path:sub(1, 2) == "~/" then
+    path = fs.home .. path:sub(2)
+  elseif path:sub(1, 1) ~= "/" then
+    path = fs.home .. "/.ssh/" .. path
+  end
+  return path:find("[*?%[]") and fs.glob(path) or { path }
+end
+
+-- Adds the Host names and the settings of a config to `out`, in order, each with
+-- its scope. `open` holds the files being read, to stop an Include loop.
+local function parse(text, fs, out, parent, open)
+  local scope = parent
   for line in (text .. "\n"):gmatch("([^\n]*)\n") do
     local key, value = line:match("^%s*(%w+)%s*=?(.*)$")
     key = key and key:lower()
     if key == "host" then
       local words = split(value)
-      patterns = compile(words)
+      scope = { patterns = compile(words), parent = parent }
       if words[1] and is_listable(words[1]) then
-        names[#names + 1] = { name = words[1], patterns = patterns }
+        out.names[#out.names + 1] = { name = words[1], scope = scope }
       end
     elseif key == "match" then
       -- Other conditions can't be judged here, so they never apply.
       local words = split(value)
-      patterns = #words == 1 and words[1]:lower() == "all" and compile({ "*" }) or {}
+      local all = #words == 1 and words[1]:lower() == "all"
+      scope = { patterns = all and compile({ "*" }) or {}, parent = parent }
     elseif key == "hostname" or key == "user" then
-      settings[#settings + 1] = { key = key, value = split(value)[1], patterns = patterns }
+      out.settings[#out.settings + 1] = { key = key, value = split(value)[1], scope = scope }
+    elseif key == "include" then
+      for _, word in ipairs(split(value)) do
+        for _, path in ipairs(included(word, fs)) do
+          if not open[path] and out.files < MAX_FILES then
+            out.files = out.files + 1
+            -- Like ssh, carry on without a file that isn't there.
+            local more = fs.read(path)
+            if more then
+              open[path] = true
+              parse(more, fs, out, scope, open)
+              open[path] = nil
+            end
+          end
+        end
+      end
     end
   end
-  return names, settings
 end
 
 -- The hosts of the config at `path`, in the order they first appear. Each is a
 -- table with `name`, `hostname` and, if set, `user`. Returns nil and an error when
 -- the config can't be read.
 --
--- `fs.read(path)` returns a file's text, or nil and an error.
+-- `fs` is how files are reached: `fs.read(path)` returns a file's text, or nil and
+-- an error, `fs.glob(pattern)` returns a list of paths, and `fs.home` is the home
+-- directory.
 function M.hosts(path, fs)
   local text, err = fs.read(path)
   if text == nil then return nil, err end
-  local names, settings = parse(text)
+  local out = { names = {}, settings = {}, files = 0 }
+  parse(text, fs, out, nil, { [path] = true })
 
   -- SSH uses the first value it finds.
   local function resolve(name, key)
-    for _, setting in ipairs(settings) do
-      if setting.key == key and (setting.patterns == nil or covers(setting.patterns, name)) then
+    for _, setting in ipairs(out.settings) do
+      if setting.key == key and applies(setting.scope, name) then
         return setting.value
       end
     end
   end
 
   local hosts, seen = {}, {}
-  for _, entry in ipairs(names) do
+  for _, entry in ipairs(out.names) do
     local name = entry.name
-    if not seen[name] and covers(entry.patterns, name) then
+    if not seen[name] and applies(entry.scope, name) then
       seen[name] = true
       local hostname, user = resolve(name, "hostname"), resolve(name, "user")
       -- An entry without a HostName usually only holds shared settings, and User git is
