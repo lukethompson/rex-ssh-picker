@@ -1,12 +1,15 @@
 -- A stand-in for the `rex` global. It records what the plugin asks for and answers
 -- from the fields a test sets.
 
-local function quote(arg)
+local M = {}
+
+-- Quotes a word for the shell.
+function M.quote(arg)
   return "'" .. arg:gsub("'", "'\\''") .. "'"
 end
 
 -- Returns a fresh fake. `answer` is what the person picks.
-return function(answer)
+function M.new(answer)
   local fake = { actions = {}, bindings = {}, picks = {}, opened = {} }
 
   fake.rex = {
@@ -30,7 +33,7 @@ return function(answer)
     -- Really runs the command.
     exec = function(argv)
       local words = {}
-      for i, arg in ipairs(argv) do words[i] = quote(arg) end
+      for i, arg in ipairs(argv) do words[i] = M.quote(arg) end
       local pipe = io.popen(table.concat(words, " "))
       local stdout = pipe:read("*a")
       pipe:close()
@@ -39,3 +42,5 @@ return function(answer)
   }
   return fake
 end
+
+return M

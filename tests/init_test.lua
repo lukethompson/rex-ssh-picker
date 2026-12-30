@@ -7,7 +7,7 @@ local CONFIG = "tests/fixtures/config"
 
 -- Loads the plugin into a fake Rex.
 local function setup(opts, answer)
-  local fake = fake_rex(answer)
+  local fake = fake_rex.new(answer)
   _G.rex = fake.rex
   plugin.setup(opts)
   return fake
@@ -82,17 +82,57 @@ test("opens a tab named after the host", function()
   eq(fake.opened[1].window_label, "web")
 end)
 
+-- Runs the command a tab was opened with, with a stand-in for ssh that prints its
+-- arguments one per line and exits with `status`, or with no ssh at all if that is nil.
+-- Returns the output and the exit status.
+local function run_command(options, status)
+  local dir = os.tmpname()
+  os.remove(dir)
+  os.execute("mkdir " .. dir)
+  local path = dir
+  if status then
+    path = dir .. ":$PATH"
+    local file = assert(io.open(dir .. "/ssh", "w"))
+    file:write("#!/bin/sh\nprintf '%s\\n' \"$@\"\nexit ", status, "\n")
+    file:close()
+    os.execute("chmod +x " .. dir .. "/ssh")
+  end
+  local words = {}
+  for i, arg in ipairs(options.command) do words[i] = fake_rex.quote(arg) end
+  local pipe = io.popen("PATH=" .. path .. " " .. table.concat(words, " ")
+    .. " 2>&1; echo status $?; rm -r " .. dir)
+  local output = pipe:read("*a")
+  pipe:close()
+  return output:match("^(.*)status (%d+)\n$")
+end
+
 test("passes the name to ssh as its own argument", function()
   local fake = setup({ config = CONFIG }, "web")
   run(fake)
-  eq(fake.opened[1].layout.block.options.command, { "ssh", "-F", CONFIG, "--", "web" })
+  eq((run_command(fake.opened[1].layout.block.options, 0)), "-F\n" .. CONFIG .. "\n--\nweb\n")
 end)
 
 test("leaves the config to ssh unless one is set", function()
-  local tabs = require("rex-ssh-picker.tabs")
   local fake = setup()
-  tabs.open("web", nil)
-  eq(fake.opened[1].layout.block.options.command, { "ssh", "--", "web" })
+  require("rex-ssh-picker.tabs").open("web", nil)
+  eq((run_command(fake.opened[1].layout.block.options, 0)), "--\nweb\n")
+end)
+
+test("the tab's command fails only when ssh itself fails", function()
+  local fake = setup({ config = CONFIG }, "web")
+  run(fake)
+  local options = fake.opened[1].layout.block.options
+  for status, expected in pairs({ [0] = "0", [1] = "0", [127] = "0", [130] = "0", [255] = "255" }) do
+    local _, actual = run_command(options, status)
+    eq(actual, expected)
+  end
+  eq(options.exit, { on_completion = true, quick_exit_threshold_ms = 4294967295 })
+end)
+
+test("the tab's command fails when ssh is missing", function()
+  local fake = setup({ config = CONFIG }, "web")
+  run(fake)
+  eq({ run_command(fake.opened[1].layout.block.options, nil) }, { "ssh: command not found\n", "255" })
 end)
 
 test("reports a tab that can't be opened", function()
