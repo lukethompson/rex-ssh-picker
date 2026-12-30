@@ -1,0 +1,6 @@
+Host web
+  HostName 192.0.2.10
+  User deploy
+
+Host db
+  HostName db.example.com
