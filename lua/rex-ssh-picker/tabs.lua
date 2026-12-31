@@ -19,9 +19,12 @@ local ANY_TIME = 4294967295
 
 local TERMINAL = "com.superlogical.terminal"
 
--- Marks the tabs this plugin opened, as the name the shell runs under and as the label
--- of its block.
+-- The name the shell runs under. It marks the tabs this plugin opened.
 local MARK = "rex-ssh-picker"
+
+-- Starts the label of a tab's block, which marks the tab too. Rex shows the label above
+-- the terminal, so the host follows.
+local LABEL_PREFIX = "ssh "
 
 local SESSION_LABEL = "SSH"
 
@@ -105,7 +108,7 @@ local function find_session()
     local marked, others = false, false
     each_block(view, function(block)
       -- The command line M.find looks for is gone once ssh has failed. The label isn't.
-      if block.label == MARK then marked = true else others = true end
+      if (block.label or ""):sub(1, #LABEL_PREFIX) == LABEL_PREFIX then marked = true else others = true end
     end)
     if view.label == SESSION_LABEL then
       if marked or not others then return view.session_id end
@@ -168,7 +171,7 @@ function M.open(ctx, host, config)
 
   local layout = rex.layout.block({
     flavor = TERMINAL .. ".shell",
-    label = MARK,
+    label = LABEL_PREFIX .. host,
     options = {
       command = command,
       -- Read ~/.zshrc and the like first, so that ssh finds what it would find

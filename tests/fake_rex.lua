@@ -56,7 +56,7 @@ function M.new(answer)
           if (tab.session or 1) == number then
             local block = {
               block_id = "block:" .. 100 + i,
-              label = tab.marked and "rex-ssh-picker" or "shell",
+              label = tab.marked and "ssh web" or "shell",
               creator_name = "com.superlogical.terminal",
             }
             view.windows[#view.windows + 1] =

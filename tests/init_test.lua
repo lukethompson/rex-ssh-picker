@@ -134,7 +134,7 @@ end)
 test("labels the tab's block, to know it by once ssh has failed", function()
   local fake = setup({ config = CONFIG }, "web")
   run(fake)
-  eq(fake.opened[1].layout.block.label, "rex-ssh-picker")
+  eq(fake.opened[1].layout.block.label, "ssh web")
 end)
 
 local SELECT = { session_id = "session:new", window_id = "window:1" }
