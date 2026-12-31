@@ -82,7 +82,62 @@ test("opens a tab named after the host", function()
   eq(fake.opened[1].window_label, "web")
 end)
 
-local SELECT = { session_id = "session:1", window_id = "window:1" }
+-- A failed connection, and a tab the plugin didn't open, both in the second session.
+local FAILED = { session = 2, marked = true, exited = true }
+local OTHER = { session = 2, args = "-zsh" }
+
+test("opens the tab in the SSH session if there is one", function()
+  for _, case in ipairs({
+    { label = "SSH", tabs = { FAILED, OTHER } },
+    { label = "SSH", tabs = {} },
+    { label = "renamed", tabs = { FAILED } },
+  }) do
+    local fake = setup({ config = CONFIG }, "web")
+    fake.sessions[2], fake.tabs = case.label, case.tabs
+    eq({ run(fake) }, { true })
+    eq(fake.opened[1].session_id, "session:2")
+    eq(fake.opened[1].window_label, "web")
+    eq(fake.asked[1].args.session_id, "session:2")
+  end
+end)
+
+test("creates the SSH session rather than use one of the person's own", function()
+  for _, case in ipairs({
+    { label = "SSH", tabs = { OTHER } },
+    { label = "project", tabs = { FAILED, OTHER } },
+  }) do
+    local fake = setup({ config = CONFIG }, "web")
+    fake.sessions[2], fake.tabs = case.label, case.tabs
+    eq({ run(fake) }, { true })
+    eq(fake.created, { "SSH" })
+  end
+end)
+
+test("prefers the labelled session to one that a tab was moved to", function()
+  local fake = setup({ config = CONFIG }, "web")
+  fake.sessions = { "project", "project", "SSH" }
+  fake.tabs = { FAILED, { session = 3, marked = true, exited = true } }
+  eq({ run(fake) }, { true })
+  eq(fake.opened[1].session_id, "session:3")
+end)
+
+test("opens nothing if a session can't be read, unless it has closed", function()
+  for _, closed in ipairs({ false, true }) do
+    local fake = setup({ config = CONFIG }, "web")
+    fake.sessions, fake.unreadable, fake.closed = { "project", "SSH" }, 2, closed
+    local ok, err = run(fake)
+    eq({ ok, err }, closed and { true } or { false, "can't view it" })
+    eq(#fake.opened, closed and 1 or 0)
+  end
+end)
+
+test("labels the tab's block, to know it by once ssh has failed", function()
+  local fake = setup({ config = CONFIG }, "web")
+  run(fake)
+  eq(fake.opened[1].layout.block.label, "rex-ssh-picker")
+end)
+
+local SELECT = { session_id = "session:new", window_id = "window:1" }
 
 test("switches to the new tab, asking again until the app shows it", function()
   for misses = 0, 3 do
@@ -117,16 +172,17 @@ local function setup_with_tabs(tabs)
   return fake
 end
 
-test("finds a tab that is already connected to the host, whatever its label", function()
+test("finds a tab that is already connected to the host, whatever its label or session", function()
   local fake = setup_with_tabs({
     { label = "db", args = OURS .. "db" },
-    { label = "renamed", args = OURS .. "web" },
+    { label = "renamed", args = OURS .. "web", session = 2 },
   })
+  fake.sessions[2] = "SSH"
   fake.second = "open"
   eq({ run(fake) }, { true })
   eq(fake.opened, {})
   eq(fake.focused, { "block:102" })
-  eq(fake.queued, { { name = "session.select", args = { session_id = "session:1", window_id = "window:102" } } })
+  eq(fake.queued, { { name = "session.select", args = { session_id = "session:2", window_id = "window:102" } } })
 end)
 
 test("doesn't mistake another tab for the host's", function()
@@ -221,9 +277,11 @@ test("the tab's command fails when ssh is missing", function()
 end)
 
 test("reports a tab that can't be opened", function()
-  local fake = setup({ config = CONFIG }, "web")
-  fake.open_error = "session not found"
-  eq({ run(fake) }, { false, "session not found" })
+  for _, sessions in ipairs({ { "project" }, { "project", "SSH" } }) do
+    local fake = setup({ config = CONFIG }, "web")
+    fake.sessions, fake.open_error = sessions, "session not found"
+    eq({ run(fake) }, { false, "session not found" })
+  end
 end)
 
 test("expands globs in Include, including names with spaces", function()

@@ -87,8 +87,8 @@ function M.setup(opts)
         if choice == nil then return end
         if choice == "open" then
           -- Look again, because ssh may have ended while the question was open.
-          local window_id, block_id = tabs.find(host, config)
-          if window_id then return tabs.show(ctx, window_id, block_id) end
+          local tab = tabs.find(host, config)
+          if tab then return tabs.show(tab) end
         end
       end
       tabs.open(ctx, host, config)
