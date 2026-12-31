@@ -2,7 +2,7 @@
 
 **Your SSH hosts, one shortcut away.**
 
-![Picking a host from the list and connecting in a new tab](assets/demo.gif)
+![Connecting to two hosts from a project, then logging out and landing back in it](assets/demo.gif)
 
 > **Can you install Rex on the remote machine?** Rex's built-in
 > [remote hosts](https://www.superlogical.com/rex/docs/linux/remote-access) may suit you
@@ -21,9 +21,10 @@ then `web` will show in the picker, and choosing it runs `ssh web` in a new tab.
 
 - **Always in sync.** Hosts are read from `~/.ssh/config`, and any files it includes,
   each time you open the picker.
-- **No duplicate tabs by accident.** Already connected? It offers to take you back to
-  that tab.
-- **Tidy when you're done.** Log out and the tab closes.
+- **Out of your projects' way.** SSH tabs share a session of their own. Log out of the
+  last one and you're back where you were.
+- **No duplicate tabs by accident.** Already connected, even from another project? It
+  offers to take you back to that tab.
 - **Just `ssh`.** The plugin never sees your passwords or changes your SSH config.
 
 ## Install
